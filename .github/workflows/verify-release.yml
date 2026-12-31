@@ -1,0 +1,83 @@
+name: Verify Release Publication
+
+# Confirms that a published release is really consumable from GitHub Releases:
+# the AAB, APK and R8 mapping assets exist, are non-empty, are valid archives and
+# are signed with the expected release certificate. Retries with a bounded budget
+# to tolerate asset propagation delays.
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to verify (for example v3.3.0)"
+        required: true
+        type: string
+      timeout_seconds:
+        description: "Maximum time to wait for propagation, in seconds"
+        required: false
+        default: "900"
+        type: string
+      interval_seconds:
+        description: "Seconds between attempts"
+        required: false
+        default: "20"
+        type: string
+      assets:
+        description: "Comma-separated asset names to verify"
+        required: false
+        default: "app-release.aab,app-release.apk,mapping.txt"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-release-${{ github.event.release.tag_name || inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release is consumable
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref_name }}
+
+      - name: Ensure the current verifier script is available
+        run: |
+          if [ ! -f scripts/verify_release.py ]; then
+            git fetch --depth 1 origin develop
+            git checkout FETCH_HEAD -- scripts/verify_release.py
+          fi
+
+      - name: Set up JDK 25 (for keytool and apksigner)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Verify published GitHub release assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
+          TIMEOUT_SECONDS: ${{ inputs.timeout_seconds || '900' }}
+          INTERVAL_SECONDS: ${{ inputs.interval_seconds || '20' }}
+          ASSETS: ${{ inputs.assets || 'app-release.aab,app-release.apk,mapping.txt' }}
+        run: |
+          set -euo pipefail
+          args=(
+            "${RELEASE_TAG}"
+            --timeout "${TIMEOUT_SECONDS}"
+            --interval "${INTERVAL_SECONDS}"
+            --assets "${ASSETS}"
+          )
+          if [ -n "${EXPECTED_CERT_SHA256:-}" ]; then
+            args+=(--expected-cert-sha256 "${EXPECTED_CERT_SHA256}")
+          fi
+          python3 scripts/verify_release.py "${args[@]}"
