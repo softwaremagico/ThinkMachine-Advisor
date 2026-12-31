@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~  Copyright (C) 2026 Softwaremagico
+  ~
+  ~  This software is designed by Jorge Hortelano Otero. Jorge Hortelano Otero  <softwaremagico@gmail.com> Valencia (Spain).
+  ~
+  ~  This program is free software; you can redistribute it and/or modify it under  the terms of the GNU General Public License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later version.
+  ~
+  ~  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+  ~
+  ~  You should have received a copy of the GNU General Public License along with this Program; If not, see <http://www.gnu.org/licenses/gpl-3.0.html>.
+  -->
+
+<Configuration status="WARN">
+    <Appenders>
+        <Logcat name="LOGCAT">
+            <PatternLayout pattern="[%thread] %-5level %msg%n"/>
+        </Logcat>
+        <File name="FILE" fileName="${sys:advisor.log.dir:-${sys:java.io.tmpdir}}/advisor.log" append="true">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{35} - %msg%n"/>
+        </File>
+    </Appenders>
+    <Loggers>
+        <Logger name="com.softwaremagico.tm.log.MachineLog" additivity="false" level="DEBUG">
+            <AppenderRef ref="LOGCAT"/>
+        </Logger>
+        <Logger name="com.softwaremagico.tm.log.MachineXmlReaderLog" additivity="false" level="INFO">
+            <AppenderRef ref="LOGCAT"/>
+        </Logger>
+        <Logger name="com.softwaremagico.tm.log.RandomGenerationLog" additivity="false" level="INFO">
+            <AppenderRef ref="LOGCAT"/>
+        </Logger>
+        <Logger name="com.softwaremagico.tm.log.CostCalculatorLog" additivity="false" level="DEBUG">
+            <AppenderRef ref="LOGCAT"/>
+        </Logger>
+        <Logger name="com.softwaremagico.tm.advisor.log.AdvisorLog" additivity="false" level="DEBUG">
+            <AppenderRef ref="LOGCAT"/>
+            <AppenderRef ref="FILE"/>
+        </Logger>
+        <Logger name="com.softwaremagico.tm.log.ConfigurationLog" additivity="false" level="DEBUG">
+            <AppenderRef ref="LOGCAT"/>
+        </Logger>
+        <Root level="INFO">
+            <AppenderRef ref="FILE"/>
+            <AppenderRef ref="LOGCAT"/>
+        </Root>
+    </Loggers>
+</Configuration>

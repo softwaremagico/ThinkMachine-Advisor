@@ -119,7 +119,133 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    packaging {
+        resources {
+            excludes += [
+                    '/META-INF/DEPENDENCIES',
+                    '/META-INF/native-image/**',
+                    'logback.xml'
+            ]
+            pickFirsts += ['/META-INF/org/apache/logging/log4j/core/config/plugins/Log4j2Plugins.dat']
+        }
+    }
     namespace 'com.softwaremagico.tm.advisor'
+}
+
+def log4jPluginCacheRelativePath = 'META-INF/org/apache/logging/log4j/core/config/plugins/Log4j2Plugins.dat'
+
+// Android APK packaging keeps only one entry per path, which would discard log4j-core's plugin cache
+// when the annotation processor generates another one. Merge both into a single plugin cache file.
+def mergeLog4jPluginCaches = { File targetFile, File log4jCoreJar ->
+    def readCache = { InputStream input ->
+        def categories = new LinkedHashMap<String, LinkedHashMap<String, List<Object>>>()
+        new DataInputStream(new BufferedInputStream(input)).withCloseable { dis ->
+            int categoryCount = dis.readInt()
+            for (int i = 0; i < categoryCount; i++) {
+                String category = dis.readUTF()
+                def entries = categories.computeIfAbsent(category) { new LinkedHashMap<String, List<Object>>() }
+                int entryCount = dis.readInt()
+                for (int j = 0; j < entryCount; j++) {
+                    String key = dis.readUTF()
+                    String className = dis.readUTF()
+                    String name = dis.readUTF()
+                    boolean printable = dis.readBoolean()
+                    boolean defer = dis.readBoolean()
+                    entries.putIfAbsent(key, [key, className, name, printable, defer])
+                }
+            }
+        }
+        return categories
+    }
+
+    def merged = new LinkedHashMap<String, LinkedHashMap<String, List<Object>>>()
+    def mergeInto = { Map<String, Map<String, List<Object>>> source ->
+        source.each { category, entries ->
+            def target = merged.computeIfAbsent(category) { new LinkedHashMap<String, List<Object>>() }
+            entries.each { key, value -> target.putIfAbsent(key, value) }
+        }
+    }
+
+    new java.util.zip.ZipFile(log4jCoreJar).withCloseable { zip ->
+        def entry = zip.getEntry(log4jPluginCacheRelativePath)
+        if (entry != null) {
+            zip.getInputStream(entry).withCloseable { input -> mergeInto(readCache(input)) }
+        }
+    }
+    if (targetFile.exists()) {
+        targetFile.withInputStream { input -> mergeInto(readCache(input)) }
+    }
+
+    targetFile.parentFile.mkdirs()
+    new DataOutputStream(new BufferedOutputStream(new FileOutputStream(targetFile))).withCloseable { dos ->
+        dos.writeInt(merged.size())
+        merged.each { category, entries ->
+            dos.writeUTF(category)
+            dos.writeInt(entries.size())
+            entries.values().each { entry ->
+                dos.writeUTF((String) entry[0])
+                dos.writeUTF((String) entry[1])
+                dos.writeUTF((String) entry[2])
+                dos.writeBoolean((boolean) entry[3])
+                dos.writeBoolean((boolean) entry[4])
+            }
+        }
+    }
+}
+
+tasks.withType(org.gradle.api.tasks.compile.JavaCompile).configureEach { compileTask ->
+    if (compileTask.name ==~ /^compile(?!.*(UnitTest|AndroidTest)).*JavaWithJavac$/) {
+        compileTask.options.compilerArgs.addAll([
+                '-Alog4j.graalvm.groupId=com.softwaremagico',
+                '-Alog4j.graalvm.artifactId=ThinkMachine-Advisor'
+        ])
+        compileTask.doLast {
+            def log4jCoreJar = compileTask.classpath.files.find {
+                it.name.startsWith('log4j-core-') && it.name.endsWith('.jar')
+            }
+            def targetDat = new File(compileTask.destinationDirectory.get().asFile, log4jPluginCacheRelativePath)
+            if (log4jCoreJar != null && targetDat.exists()) {
+                mergeLog4jPluginCaches(targetDat, log4jCoreJar)
+            }
+        }
+    }
+}
+
+// Annotation processor service descriptors come from log4j-core's jar and are merged by AGP, but they are
+// not runtime services and trigger R8 warnings about missing service classes in the APK.
+tasks.matching { it.name ==~ /^merge.*JavaResource$/ }.configureEach { mergeTask ->
+    mergeTask.doLast {
+        mergeTask.outputs.files.files.each { output ->
+            def baseJar = output.isDirectory() ? new File(output, 'base.jar') : output
+            if (baseJar.name == 'base.jar' && baseJar.exists()) {
+                def tempJar = new File(baseJar.parentFile, baseJar.name + '.tmp')
+                def removed = false
+                new java.util.zip.ZipInputStream(new BufferedInputStream(new FileInputStream(baseJar))).withCloseable { zin ->
+                    new java.util.zip.ZipOutputStream(new BufferedOutputStream(new FileOutputStream(tempJar))).withCloseable { zout ->
+                        def entry = zin.nextEntry
+                        while (entry != null) {
+                            if (entry.name == 'META-INF/services/javax.annotation.processing.Processor') {
+                                removed = true
+                            } else {
+                                zout.putNextEntry(new java.util.zip.ZipEntry(entry.name))
+                                if (!entry.directory) {
+                                    zin.transferTo(zout)
+                                }
+                                zout.closeEntry()
+                            }
+                            entry = zin.nextEntry
+                        }
+                    }
+                }
+                if (removed) {
+                    java.nio.file.Files.move(tempJar.toPath(), baseJar.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                } else {
+                    tempJar.delete()
+                }
+            }
+        }
+    }
 }
 
 
@@ -144,7 +270,13 @@ task pmd(type: Pmd) {
 }
 
 
+configurations.configureEach {
+    exclude group: 'log4j', module: 'log4j'
+    exclude group: 'ch.qos.logback'
+}
+
 dependencies {
+    def log4jVersion = '2.26.1'
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'com.google.android.material:material:1.14.0'
@@ -159,6 +291,10 @@ dependencies {
     implementation "com.softwaremagico:think-machine-pdf:[3.0.0, 3.1.0]"
     implementation "com.softwaremagico:think-machine-random:[3.0.0, 3.1.0]"
     implementation 'org.slf4j:slf4j-api:2.0.18'
+    implementation "org.apache.logging.log4j:log4j-api:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-core:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-slf4j2-impl:$log4jVersion"
+    annotationProcessor "org.apache.logging.log4j:log4j-core:$log4jVersion"
     implementation 'androidx.navigation:navigation-fragment:2.9.8'
     implementation 'androidx.navigation:navigation-ui:2.9.8'
     implementation 'com.google.guava:guava:33.6.0-android'

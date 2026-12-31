@@ -397,3 +397,27 @@
 -dontwarn org.bouncycastle.tsp.TimeStampResponse
 -dontwarn org.bouncycastle.tsp.TimeStampToken
 -dontwarn org.bouncycastle.tsp.TimeStampTokenInfo
+
+##---------------Begin: Log4j 2 configuration ----------
+-keep class org.apache.logging.log4j.** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepclassmembers class * {
+    @org.apache.logging.log4j.core.config.plugins.PluginFactory <methods>;
+    @org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory <methods>;
+}
+-dontwarn org.apache.logging.log4j.**
+-dontwarn javax.jms.**
+-dontwarn javax.mail.**
+-dontwarn javax.activation.**
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.apache.commons.csv.**
+-dontwarn com.conversantmedia.**
+-dontwarn com.lmax.disruptor.**
+-dontwarn com.fasterxml.jackson.**
+-dontwarn org.jctools.**
+-dontwarn org.zeromq.**
+-dontwarn org.apache.kafka.**
+-dontwarn org.osgi.**
+# FactoryCacheGenerator classes (unused CLI main tools in ThinkMachine libraries) reference Logback to disable logs.
+-dontwarn ch.qos.logback.**
+##---------------End: Log4j 2 configuration ----------
