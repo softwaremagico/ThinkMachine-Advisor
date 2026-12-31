@@ -19,39 +19,51 @@ android {
     ndkVersion "22.1.7171670"
 
     signingConfigs {
-        File keystoreFileConfig = rootProject.file('../../Documentos/Android Keys/keystore.config')
-        release {
+        // Supports CI signing through ANDROID_KEYSTORE_* environment variables and local builds through
+        // Documentos/Android Keys/keystore.config (relative to the project or to the user's home directory).
+        def loadSigningProperties = {
             Properties keystoreProps = new Properties()
-            if (keystoreFileConfig.exists()) {
-                keystoreProps.load(new FileInputStream(keystoreFileConfig))
-
-                keyAlias keystoreProps['keyAlias']
-                keyPassword keystoreProps['keyPassword']
-                storePassword keystoreProps['storePassword']
-                storeFile file('../../../Documentos/Android Keys/AndroidKeyStore.jks')
+            def configCandidates = [
+                    rootProject.file('../../Documentos/Android Keys/keystore.config'),
+                    new File(System.getProperty('user.home'), 'Documentos/Android Keys/keystore.config')
+            ]
+            File keystoreFileConfig = configCandidates.find { it.exists() }
+            if (keystoreFileConfig != null) {
+                keystoreProps['_configDir'] = keystoreFileConfig.parentFile.absolutePath
+                keystoreFileConfig.withInputStream { input -> keystoreProps.load(input) }
             }
+            return keystoreProps
         }
-        beta {
-            Properties keystoreProps = new Properties()
-            if (keystoreFileConfig.exists()) {
-                keystoreProps.load(new FileInputStream(file(keystoreFileConfig)))
 
-                keyAlias keystoreProps['keyAlias']
-                keyPassword keystoreProps['keyPassword']
-                storePassword keystoreProps['storePassword']
-                storeFile file('../../../Documentos/Android Keys/AndroidKeyStore.jks')
+        def findStoreFile = { Properties keystoreProps ->
+            String envStoreFile = System.getenv('ANDROID_KEYSTORE_FILE') ?: System.getenv('KEYSTORE_FILE')
+            if (envStoreFile) {
+                return file(envStoreFile)
             }
+            List<File> storeCandidates = []
+            if (keystoreProps['storeFile']) {
+                File configuredStore = new File(keystoreProps['storeFile'] as String)
+                if (!configuredStore.isAbsolute()) {
+                    if (keystoreProps['_configDir']) {
+                        storeCandidates.add(new File(keystoreProps['_configDir'] as String, configuredStore.path))
+                    }
+                    storeCandidates.add(file(configuredStore.path))
+                } else {
+                    storeCandidates.add(configuredStore)
+                }
+            }
+            storeCandidates.add(file('../../../Documentos/Android Keys/AndroidKeyStore.jks'))
+            storeCandidates.add(new File(System.getProperty('user.home'), 'Documentos/Android Keys/AndroidKeyStore.jks'))
+            return storeCandidates.find { it.exists() }
         }
-        alpha {
-            Properties keystoreProps = new Properties()
-            if (keystoreFileConfig.exists()) {
-                keystoreProps.load(new FileInputStream(file(keystoreFileConfig)))
 
-                keyAlias keystoreProps['keyAlias']
-                keyPassword keystoreProps['keyPassword']
-                storePassword keystoreProps['storePassword']
-                storeFile file('../../../Documentos/Android Keys/AndroidKeyStore.jks')
-            }
+        ['release', 'beta', 'alpha'].each { configName ->
+            Properties keystoreProps = loadSigningProperties()
+            def signing = signingConfigs.create(configName)
+            signing.keyAlias = System.getenv('ANDROID_KEY_ALIAS') ?: System.getenv('KEY_ALIAS') ?: keystoreProps['keyAlias']
+            signing.keyPassword = System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('KEY_PASSWORD') ?: keystoreProps['keyPassword']
+            signing.storePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: System.getenv('STORE_PASSWORD') ?: keystoreProps['storePassword']
+            signing.storeFile = findStoreFile(keystoreProps)
         }
     }
     compileSdk 37
@@ -72,7 +84,9 @@ android {
             shrinkResources true
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            if (signingConfigs.release.storeFile != null && signingConfigs.release.keyAlias != null) {
+                signingConfig signingConfigs.release
+            }
             repositories {
                 mavenLocal()
                 maven { url "https://jitpack.io" }
@@ -87,7 +101,9 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             versionNameSuffix "-beta"
-            signingConfig signingConfigs.beta
+            if (signingConfigs.beta.storeFile != null && signingConfigs.beta.keyAlias != null) {
+                signingConfig signingConfigs.beta
+            }
             repositories {
                 mavenLocal()
             }
@@ -102,7 +118,9 @@ android {
                 mavenLocal()
                 maven { url "https://jitpack.io" }
             }
-            signingConfig signingConfigs.alpha
+            if (signingConfigs.alpha.storeFile != null && signingConfigs.alpha.keyAlias != null) {
+                signingConfig signingConfigs.alpha
+            }
         }
 
         debug {

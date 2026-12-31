@@ -1,0 +1,59 @@
+name: Create Release Draft
+
+on:
+  push:
+    branches:
+      - develop
+      - master
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - labeled
+      - unlabeled
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-drafter-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update_release_draft:
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: release-drafter/release-drafter@v7
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  check_labels:
+    # Runs after update_release_draft so Release Drafter's autolabeler labels the PR first.
+    needs: update_release_draft
+    if: github.event_name == 'pull_request'
+    permissions:
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR labels
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const requiredLabels = [
+              'breaking change', 'feature', 'bug', 'style', 'refactor',
+              'test', 'chore', 'docs', 'documentation', 'ci', 'dependencies', 'enhancement'
+            ];
+
+            const prLabels = context.payload.pull_request.labels.map(label => label.name);
+            const hasLabel = requiredLabels.some(label => prLabels.includes(label));
+
+            if (!hasLabel) {
+              core.setFailed(`⚠️ PR must have at least one label from: ${requiredLabels.join(', ')}`);
+            } else {
+              core.info(`✓ PR has valid label(s): ${prLabels.join(', ')}`);
+            }

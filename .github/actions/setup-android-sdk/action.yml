@@ -1,0 +1,129 @@
+name: Setup Android SDK for Advisor
+description: >-
+  Ensures Android SDK platform 37.0 and build-tools 36.0.0 are installed and
+  licenses are accepted. Falls back to direct Google repository downloads when
+  sdkmanager does not offer minor SDK packages (repository2-3).
+
+inputs:
+  platform-package:
+    description: Android platform package to install via sdkmanager
+    required: false
+    default: 'platforms;android-37.0'
+  build-tools-package:
+    description: Android build-tools package to install via sdkmanager
+    required: false
+    default: 'build-tools;36.0.0'
+
+runs:
+  using: composite
+  steps:
+    - name: Configure Android SDK path and licenses
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+        SUDO=""
+        if [ ! -w "$SDK_DIR" ] && [ -d "$SDK_DIR" ]; then
+          SUDO="sudo"
+        fi
+        $SUDO mkdir -p "$SDK_DIR/platforms" "$SDK_DIR/build-tools" "$SDK_DIR/licenses"
+        echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+        echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+        {
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee"
+          echo "d56f5187479451eabf01fb78af6dfcb131a6481e"
+          echo "8933bad161af4178b1185d1a37f10fa526a5825"
+        } | $SUDO tee "$SDK_DIR/licenses/android-sdk-license" > /dev/null
+        {
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee"
+          echo "84831b9409646a918e30573bab4c9c91346d8abd"
+        } | $SUDO tee "$SDK_DIR/licenses/android-sdk-preview-license" > /dev/null
+        echo "Using Android SDK at $SDK_DIR"
+
+    - name: Install Android platform 37.0
+      shell: bash
+      env:
+        PLATFORM_PACKAGE: ${{ inputs.platform-package }}
+      run: |
+        set -euo pipefail
+        SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+        if [ -f "$SDK_DIR/platforms/android-37.0/android.jar" ]; then
+          echo "Platform android-37.0 is already installed."
+          exit 0
+        fi
+
+        SDKMANAGER="$(command -v sdkmanager || true)"
+        if [ -z "$SDKMANAGER" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+        fi
+
+        if [ -n "$SDKMANAGER" ]; then
+          echo "Trying sdkmanager ($SDKMANAGER) for $PLATFORM_PACKAGE..."
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "$PLATFORM_PACKAGE" || echo "sdkmanager could not install $PLATFORM_PACKAGE; using direct download."
+        fi
+
+        if [ ! -f "$SDK_DIR/platforms/android-37.0/android.jar" ]; then
+          echo "Downloading platform-37.0_r02.zip directly from dl.google.com..."
+          TMP_ZIP="$RUNNER_TEMP/platform-37.0_r02.zip"
+          TMP_DIR="$RUNNER_TEMP/platform-37.0-extract"
+          rm -rf "$TMP_DIR" "$TMP_ZIP"
+          mkdir -p "$TMP_DIR"
+          curl -fL --retry 3 --retry-delay 5 -o "$TMP_ZIP" "https://dl.google.com/android/repository/platform-37.0_r02.zip"
+          unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+          SUDO=""
+          if [ ! -w "$SDK_DIR/platforms" ]; then
+            SUDO="sudo"
+          fi
+          $SUDO rm -rf "$SDK_DIR/platforms/android-37.0"
+          $SUDO mv "$TMP_DIR/android-37.0" "$SDK_DIR/platforms/android-37.0"
+          $SUDO chmod -R a+rX "$SDK_DIR/platforms/android-37.0"
+          rm -f "$TMP_ZIP"
+        fi
+
+        test -f "$SDK_DIR/platforms/android-37.0/android.jar"
+
+    - name: Install Android build-tools 36.0.0
+      shell: bash
+      env:
+        BUILD_TOOLS_PACKAGE: ${{ inputs.build-tools-package }}
+      run: |
+        set -euo pipefail
+        SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+        if [ -x "$SDK_DIR/build-tools/36.0.0/apksigner" ]; then
+          echo "Build-tools 36.0.0 is already installed."
+          exit 0
+        fi
+
+        SDKMANAGER="$(command -v sdkmanager || true)"
+        if [ -z "$SDKMANAGER" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+        fi
+
+        if [ -n "$SDKMANAGER" ]; then
+          echo "Trying sdkmanager ($SDKMANAGER) for $BUILD_TOOLS_PACKAGE..."
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "$BUILD_TOOLS_PACKAGE" || echo "sdkmanager could not install $BUILD_TOOLS_PACKAGE; using direct download."
+        fi
+
+        if [ ! -f "$SDK_DIR/build-tools/36.0.0/apksigner" ]; then
+          echo "Downloading build-tools_r36_linux.zip directly from dl.google.com..."
+          TMP_ZIP="$RUNNER_TEMP/build-tools_r36_linux.zip"
+          TMP_DIR="$RUNNER_TEMP/build-tools-36-extract"
+          rm -rf "$TMP_DIR" "$TMP_ZIP"
+          mkdir -p "$TMP_DIR"
+          curl -fL --retry 3 --retry-delay 5 -o "$TMP_ZIP" "https://dl.google.com/android/repository/build-tools_r36_linux.zip"
+          unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+          SUDO=""
+          if [ ! -w "$SDK_DIR/build-tools" ]; then
+            SUDO="sudo"
+          fi
+          $SUDO rm -rf "$SDK_DIR/build-tools/36.0.0"
+          $SUDO mv "$TMP_DIR/android-16" "$SDK_DIR/build-tools/36.0.0"
+          $SUDO chmod -R a+rX "$SDK_DIR/build-tools/36.0.0"
+          $SUDO chmod a+x "$SDK_DIR/build-tools/36.0.0/apksigner" "$SDK_DIR/build-tools/36.0.0/zipalign" || true
+          rm -f "$TMP_ZIP"
+        fi
+
+        test -f "$SDK_DIR/build-tools/36.0.0/apksigner"
