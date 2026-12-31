@@ -49,18 +49,25 @@ def http_get(url, token=None, accept="application/vnd.github+json"):
 
 
 def find_apksigner():
-    candidates = []
     if os.environ.get("APKSIGNER"):
-        candidates.append(os.environ["APKSIGNER"])
+        candidate = os.environ["APKSIGNER"]
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if sdk:
-        candidates.extend(sorted(glob.glob(os.path.join(sdk, "build-tools", "*", "apksigner"))))
+        versioned = sorted(
+            glob.glob(os.path.join(sdk, "build-tools", "*", "apksigner")),
+            key=lambda p: [int(x) if x.isdigit() else 0 for x in Path(p).parent.name.split(".")],
+            reverse=True,
+        )
+        for candidate in versioned:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+
     found = shutil.which("apksigner")
-    if found:
-        candidates.append(found)
-    for candidate in reversed(candidates):
-        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
+    if found and os.path.isfile(found) and os.access(found, os.X_OK):
+        return found
     return None
 
 
@@ -100,15 +107,26 @@ def apk_signer_fingerprints(apk_path):
     if apksigner is None:
         return [], False
 
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    java_tool_options = env.get("JAVA_TOOL_OPTIONS", "").strip()
+    env["JAVA_TOOL_OPTIONS"] = (java_tool_options + " -Duser.language=en -Duser.country=US").strip()
+
     result = subprocess.run(
         [apksigner, "verify", "--print-certs", str(apk_path)],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     )
-    fingerprints = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)", result.stdout)
+    fingerprints = re.findall(
+        r"certificate\s+SHA-256\s+digest:\s*([0-9A-Fa-f]+)", result.stdout, re.IGNORECASE
+    )
     if not fingerprints:
-        raise ValueError(f"apksigner could not find any signer certificate in {apk_path.name}")
+        raise ValueError(
+            f"apksigner ({apksigner}) could not find any signer certificate in {apk_path.name}.\n"
+            f"stdout: {result.stdout.strip()}\nstderr: {result.stderr.strip()}"
+        )
     return [normalize_fingerprint(fp) for fp in fingerprints], True
 
 
